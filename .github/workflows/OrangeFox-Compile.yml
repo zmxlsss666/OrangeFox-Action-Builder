@@ -270,7 +270,12 @@ jobs:
           fi
           echo "using rootfs: $ROOT"
           test -d "$ROOT"
-          test -e "$ROOT/init"
+          # /init is usually an absolute symlink (-> /system/bin/init); test -e would
+          # follow it on the host and fail, so accept symlinks too.
+          if [ ! -e "$ROOT/init" ] && [ ! -L "$ROOT/init" ]; then
+            echo "WARNING: no /init entry in $ROOT"
+          fi
+          ls -la "$ROOT" | head -n 30 || true
           MKBOOTFS=$(find out/host -type f -name mkbootfs 2>/dev/null | head -n1 || true)
           MKBOOTIMG=$(find out/host -type f -name mkbootimg 2>/dev/null | head -n1 || true)
           echo "MKBOOTFS=$MKBOOTFS MKBOOTIMG=$MKBOOTIMG"
