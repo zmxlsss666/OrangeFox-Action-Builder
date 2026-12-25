@@ -204,7 +204,11 @@ jobs:
         if [ "${{ inputs.MANIFEST_BRANCH }}" = "14.1" ]; then
           sed -i 's/OrangeFox_A12.sh/OrangeFox_A14.sh/g' Magisk_ver.patch
         fi
-        git am Magisk_ver.patch
+        git am Magisk_ver.patch || {
+          echo "Magisk_ver.patch failed (target file type/context changed), skip it"
+          git am --abort || true
+          patch -p1 < Magisk_ver.patch || true
+        }
 
     - name: Update OrangeFox Built-in magiskboot
       run: |
