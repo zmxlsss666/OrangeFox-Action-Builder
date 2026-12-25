@@ -237,6 +237,18 @@ jobs:
         lunch twrp_${{ inputs.DEVICE_NAME }}-eng && make clean && mka -j3 adbd ${{ inputs.BUILD_TARGET }}image
         fi
 
+    - name: Collect recovery image
+      run: |
+        OUT=${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}
+        ls -lh "$OUT" || true
+        test -f "$OUT/recovery.img"
+        cp -f "$OUT/recovery.img" "$OUT/OrangeFox-${{ inputs.DEVICE_NAME }}.img"
+        ZIP=$(ls "$OUT"/OrangeFox*.zip 2>/dev/null | head -n1 || true)
+        if [ -n "$ZIP" ] && ! unzip -l "$ZIP" | grep -q ' recovery.img$'; then
+          (cd "$OUT" && zip -q -j "$ZIP" recovery.img) || true
+          echo "Injected recovery.img into $ZIP"
+        fi
+
     - name: Set Release Properties
       run: |
         echo "BUILD_DATE=$(TZ=Asia/Shanghai date +%Y%m%d)" >> $GITHUB_ENV
@@ -253,6 +265,7 @@ jobs:
       with:
         files: |
           OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/OrangeFox*.img
+          OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/recovery.img
           OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/OrangeFox*.zip
         name: OrangeFox Recovery for ${{ inputs.DEVICE_NAME }} // ${{ env.BUILD_DATE }}
         tag_name: ${{ github.run_id }}
