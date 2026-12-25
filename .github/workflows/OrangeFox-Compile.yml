@@ -241,16 +241,21 @@ jobs:
       run: |
         cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
         export FOX_BUILD_DEVICE=${{ inputs.DEVICE_NAME }}
+        set +e
         source build/envsetup.sh
+        set -e
         export ALLOW_MISSING_DEPENDENCIES=true
         if [ "${{ inputs.MANIFEST_BRANCH }}" = "14.1" ]; then
           lunch twrp_${{ inputs.DEVICE_NAME }}-ap2a-eng
         else
           lunch twrp_${{ inputs.DEVICE_NAME }}-eng
         fi
-        OUT=out/target/product/${{ inputs.DEVICE_NAME }}
-        echo "INSTALLED_RECOVERYIMAGE_TARGET=$(get_build_var INSTALLED_RECOVERYIMAGE_TARGET)"
-        echo "BOARD_USES_RECOVERY_AS_BOOT=$(get_build_var BOARD_USES_RECOVERY_AS_BOOT)"
+        OUT=$PWD/out/target/product/${{ inputs.DEVICE_NAME }}
+        echo "OUT=$OUT"
+        echo "INSTALLED_RECOVERYIMAGE_TARGET=$(get_build_var INSTALLED_RECOVERYIMAGE_TARGET || true)"
+        echo "BOARD_USES_RECOVERY_AS_BOOT=$(get_build_var BOARD_USES_RECOVERY_AS_BOOT || true)"
+        echo "TARGET_NO_RECOVERY=$(get_build_var TARGET_NO_RECOVERY || true)"
+        ls -ld "$OUT/recovery" "$OUT/recovery/root" 2>/dev/null || true
         find "$OUT" -maxdepth 3 -name '*.img' -ls || true
         if [ ! -f "$OUT/recovery.img" ]; then
           echo "recovery.img missing; trying mka recoveryimage again"
@@ -259,30 +264,43 @@ jobs:
         fi
         if [ ! -f "$OUT/recovery.img" ]; then
           echo "still missing; manually repack from recovery/root"
-          MKBOOTFS=$(find out/host -type f -name mkbootfs 2>/dev/null | head -n1)
-          MKBOOTIMG=$(find out/host -type f -name mkbootimg 2>/dev/null | head -n1)
-          if [ -n "$MKBOOTFS" ]; then
-            "$MKBOOTFS" "$OUT/recovery/root" | gzip -c > "$OUT/recovery-ramdisk.img"
-          else
-            (cd "$OUT/recovery/root" && find . | cpio -o -H newc -R 0:0 2>/dev/null | gzip -c > "$OUT/recovery-ramdisk.img")
+          ROOT="$OUT/recovery/root"
+          if [ ! -d "$ROOT" ]; then
+            ROOT=$(find "$OUT/recovery" -maxdepth 3 -type d -name root 2>/dev/null | head -n1 || true)
           fi
+          echo "using rootfs: $ROOT"
+          test -d "$ROOT"
+          test -e "$ROOT/init"
+          MKBOOTFS=$(find out/host -type f -name mkbootfs 2>/dev/null | head -n1 || true)
+          MKBOOTIMG=$(find out/host -type f -name mkbootimg 2>/dev/null | head -n1 || true)
+          echo "MKBOOTFS=$MKBOOTFS MKBOOTIMG=$MKBOOTIMG"
+          if [ -n "$MKBOOTFS" ]; then
+            "$MKBOOTFS" "$ROOT" | gzip -c > "$OUT/recovery-ramdisk.img"
+          else
+            (cd "$ROOT" && sudo find . | sudo cpio -o -H newc -R 0:0 2>/dev/null | gzip -c > "$OUT/recovery-ramdisk.img")
+          fi
+          ls -lh "$OUT/recovery-ramdisk.img"
           CMDLINE="console=null androidboot.hardware=qcom user_debug=31 msm_rtb.filter=0x37 ehci-hcd.park=3 lpm_levels.sleep_disabled=1 boot_cpus=0-5 androidboot.bootdevice=f9824900.sdhci androidboot.selinux=permissive"
+          KERNEL="$PWD/device/samsung/philippe/prebuilt/Image"
+          DT="$PWD/device/samsung/philippe/prebuilt/dt.img"
           if [ -n "$MKBOOTIMG" ]; then
             "$MKBOOTIMG" \
-              --kernel device/samsung/philippe/prebuilt/Image \
+              --kernel "$KERNEL" \
               --ramdisk "$OUT/recovery-ramdisk.img" \
               --cmdline "$CMDLINE" \
-              --base 0x00000000 --kernel_offset 0x00008000 --ramdisk_offset 0x02200000 --tags_offset 0x02000000 --pagesize 4096 --board SYSMAGIC000 \
-              --dt device/samsung/philippe/prebuilt/dt.img \
+              --base 0x00000000 --kernel_offset 0x00008000 --ramdisk_offset 0x02200000 --tags_offset 0x02000000 --pagesize 4096 --board SYSMAGIC000 --header_version 0 \
+              --dt "$DT" \
               -o "$OUT/recovery.img"
           else
-            MKBOOTIMG_PY=$(find . -path '*mkbootimg*' -name 'mkbootimg.py' 2>/dev/null | head -n1)
+            MKBOOTIMG_PY=$(find . -path '*mkbootimg*' -name 'mkbootimg.py' 2>/dev/null | head -n1 || true)
+            echo "MKBOOTIMG_PY=$MKBOOTIMG_PY"
+            test -n "$MKBOOTIMG_PY"
             python3 "$MKBOOTIMG_PY" \
-              --kernel device/samsung/philippe/prebuilt/Image \
+              --kernel "$KERNEL" \
               --ramdisk "$OUT/recovery-ramdisk.img" \
               --cmdline "$CMDLINE" \
-              --base 0x00000000 --kernel_offset 0x00008000 --ramdisk_offset 0x02200000 --tags_offset 0x02000000 --pagesize 4096 --board SYSMAGIC000 \
-              --dt device/samsung/philippe/prebuilt/dt.img \
+              --base 0x00000000 --kernel_offset 0x00008000 --ramdisk_offset 0x02200000 --tags_offset 0x02000000 --pagesize 4096 --board SYSMAGIC000 --header_version 0 \
+              --dt "$DT" \
               -o "$OUT/recovery.img"
           fi
         fi
@@ -293,7 +311,7 @@ jobs:
           printf 'SEANDROIDENFORCE' >> "$OUT/recovery.img"
         fi
         cp -f "$OUT/recovery.img" "$OUT/OrangeFox-${{ inputs.DEVICE_NAME }}.img"
-        (cd "$OUT" && rm -f "OrangeFox-${{ inputs.DEVICE_NAME }}.tar" && tar -cf "OrangeFox-${{ inputs.DEVICE_NAME }}.tar" recovery.img)
+        (cd "$OUT" && rm -f "OrangeFox-${{ inputs.DEVICE_NAME }}.tar" && tar -H ustar -cf "OrangeFox-${{ inputs.DEVICE_NAME }}.tar" recovery.img)
         ZIP=$(ls "$OUT"/OrangeFox*.zip 2>/dev/null | head -n1 || true)
         if [ -n "$ZIP" ] && ! unzip -l "$ZIP" | grep -q ' recovery.img$'; then
           (cd "$OUT" && zip -q -j "$ZIP" recovery.img) || true
