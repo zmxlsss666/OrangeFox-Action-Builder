@@ -20,7 +20,7 @@ on:
       DEVICE_TREE:
         description: 'OrangeFox Device Tree'
         required: true
-        default: 'https://github.com/zmxlsss666/g9198'
+        default: 'https://github.com/CHANGE_ME/OFRP-device_samsung_philippe'
       DEVICE_TREE_BRANCH:
         description: 'OrangeFox Device Tree Branch'
         required: true
@@ -61,6 +61,10 @@ on:
         type: boolean
         required: true
         default: true
+      RECOVERY_REPO:
+        description: 'OrangeFox Recovery repo (your fork or ymdzq)'
+        required: false
+        default: 'https://github.com/ymdzq/OrangeFox_Recovery'
 
 jobs:
   build:
@@ -157,7 +161,12 @@ jobs:
       if: inputs.MANIFEST_BRANCH == '12.1'
       run: |
         cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/bootable/recovery
-        git remote add ymdzq https://github.com/ymdzq/OrangeFox_Recovery && git fetch ymdzq fox_12.1 && git merge --no-ff ymdzq/fox_12.1 -m "Apply custom patches"
+        git remote add ymdzq ${{ inputs.RECOVERY_REPO }} || true
+        git fetch ymdzq fox_12.1
+        git merge --no-ff -X theirs ymdzq/fox_12.1 -m "Apply custom patches" || {
+          echo "custom patch merge failed, abort and continue with upstream OrangeFox recovery"
+          git merge --abort || true
+        }
         if [ "${{ inputs.ADD_WLAN_SUPPORT }}" = "true" ]; then
         wget "https://github.com/ymdzq/OrangeFox_Recovery/commit/f8712872b9ec663b658a1e8eba4840877fe45ea6.patch" -O wlan.patch
         git am wlan.patch
