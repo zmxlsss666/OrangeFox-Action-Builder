@@ -239,15 +239,67 @@ jobs:
 
     - name: Collect recovery image
       run: |
-        OUT=${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}
-        ls -lh "$OUT" || true
+        cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
+        export FOX_BUILD_DEVICE=${{ inputs.DEVICE_NAME }}
+        source build/envsetup.sh
+        export ALLOW_MISSING_DEPENDENCIES=true
+        if [ "${{ inputs.MANIFEST_BRANCH }}" = "14.1" ]; then
+          lunch twrp_${{ inputs.DEVICE_NAME }}-ap2a-eng
+        else
+          lunch twrp_${{ inputs.DEVICE_NAME }}-eng
+        fi
+        OUT=out/target/product/${{ inputs.DEVICE_NAME }}
+        echo "INSTALLED_RECOVERYIMAGE_TARGET=$(get_build_var INSTALLED_RECOVERYIMAGE_TARGET)"
+        echo "BOARD_USES_RECOVERY_AS_BOOT=$(get_build_var BOARD_USES_RECOVERY_AS_BOOT)"
+        find "$OUT" -maxdepth 3 -name '*.img' -ls || true
+        if [ ! -f "$OUT/recovery.img" ]; then
+          echo "recovery.img missing; trying mka recoveryimage again"
+          mka -j3 recoveryimage || true
+          find "$OUT" -maxdepth 3 -name '*.img' -ls || true
+        fi
+        if [ ! -f "$OUT/recovery.img" ]; then
+          echo "still missing; manually repack from recovery/root"
+          MKBOOTFS=$(find out/host -type f -name mkbootfs 2>/dev/null | head -n1)
+          MKBOOTIMG=$(find out/host -type f -name mkbootimg 2>/dev/null | head -n1)
+          if [ -n "$MKBOOTFS" ]; then
+            "$MKBOOTFS" "$OUT/recovery/root" | gzip -c > "$OUT/recovery-ramdisk.img"
+          else
+            (cd "$OUT/recovery/root" && find . | cpio -o -H newc -R 0:0 2>/dev/null | gzip -c > "$OUT/recovery-ramdisk.img")
+          fi
+          CMDLINE="console=null androidboot.hardware=qcom user_debug=31 msm_rtb.filter=0x37 ehci-hcd.park=3 lpm_levels.sleep_disabled=1 boot_cpus=0-5 androidboot.bootdevice=f9824900.sdhci androidboot.selinux=permissive"
+          if [ -n "$MKBOOTIMG" ]; then
+            "$MKBOOTIMG" \
+              --kernel device/samsung/philippe/prebuilt/Image \
+              --ramdisk "$OUT/recovery-ramdisk.img" \
+              --cmdline "$CMDLINE" \
+              --base 0x00000000 --kernel_offset 0x00008000 --ramdisk_offset 0x02200000 --tags_offset 0x02000000 --pagesize 4096 --board SYSMAGIC000 \
+              --dt device/samsung/philippe/prebuilt/dt.img \
+              -o "$OUT/recovery.img"
+          else
+            MKBOOTIMG_PY=$(find . -path '*mkbootimg*' -name 'mkbootimg.py' 2>/dev/null | head -n1)
+            python3 "$MKBOOTIMG_PY" \
+              --kernel device/samsung/philippe/prebuilt/Image \
+              --ramdisk "$OUT/recovery-ramdisk.img" \
+              --cmdline "$CMDLINE" \
+              --base 0x00000000 --kernel_offset 0x00008000 --ramdisk_offset 0x02200000 --tags_offset 0x02000000 --pagesize 4096 --board SYSMAGIC000 \
+              --dt device/samsung/philippe/prebuilt/dt.img \
+              -o "$OUT/recovery.img"
+          fi
+        fi
         test -f "$OUT/recovery.img"
+        ls -lh "$OUT/recovery.img"
+        # Samsung bootloader marker (stock recovery.img ends with it)
+        if ! tail -c 64 "$OUT/recovery.img" | grep -q 'SEANDROIDENFORCE'; then
+          printf 'SEANDROIDENFORCE' >> "$OUT/recovery.img"
+        fi
         cp -f "$OUT/recovery.img" "$OUT/OrangeFox-${{ inputs.DEVICE_NAME }}.img"
+        (cd "$OUT" && rm -f "OrangeFox-${{ inputs.DEVICE_NAME }}.tar" && tar -cf "OrangeFox-${{ inputs.DEVICE_NAME }}.tar" recovery.img)
         ZIP=$(ls "$OUT"/OrangeFox*.zip 2>/dev/null | head -n1 || true)
         if [ -n "$ZIP" ] && ! unzip -l "$ZIP" | grep -q ' recovery.img$'; then
           (cd "$OUT" && zip -q -j "$ZIP" recovery.img) || true
           echo "Injected recovery.img into $ZIP"
         fi
+        ls -lh "$OUT" | tail -n 20
 
     - name: Set Release Properties
       run: |
@@ -266,6 +318,7 @@ jobs:
         files: |
           OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/OrangeFox*.img
           OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/recovery.img
+          OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/OrangeFox*.tar
           OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/OrangeFox*.zip
         name: OrangeFox Recovery for ${{ inputs.DEVICE_NAME }} // ${{ env.BUILD_DATE }}
         tag_name: ${{ github.run_id }}
