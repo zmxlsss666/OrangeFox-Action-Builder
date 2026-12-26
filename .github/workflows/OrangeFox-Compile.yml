@@ -231,6 +231,11 @@ jobs:
         source build/envsetup.sh
         export ALLOW_MISSING_DEPENDENCIES=true
         set -e
+        # Workaround: boot root staging has a /vendor symlink, while recovery root
+        # already has a non-empty /vendor directory; rsync fails replacing it.
+        # Keep the recovery /vendor directory and skip copying the symlink.
+        sed -i 's#rsync -a --exclude=sdcard #rsync -a --exclude=sdcard --exclude=/root/vendor #' build/make/core/Makefile
+        grep -q -- '--exclude=/root/vendor' build/make/core/Makefile
         if [[ ${{ inputs.MANIFEST_BRANCH }} == '14.1' ]]; then
         lunch twrp_${{ inputs.DEVICE_NAME }}-ap2a-eng && make clean && mka -j3 adbd ${{ inputs.BUILD_TARGET }}image
         else
