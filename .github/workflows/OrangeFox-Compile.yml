@@ -1,10 +1,7 @@
-name: OrangeFox - Build
+name: OrangeFox fox_10.0 - Build
 
-# Credits to:
-# https://github.com/TeamWin
-# https://gitlab.com/OrangeFox
-# https://github.com/azwhikaru for Recovery Builder Template
-# And all Contributors in every repositories I used
+# OrangeFox R11.1 (Android 10 / fox_10.0) cloud build for SM-G9198 (philippe).
+# Based on momo54181/Lazy_Action-Recoverys-Builder and ymdzq/OrangeFox-Action-Builder.
 
 on:
   workflow_dispatch:
@@ -12,64 +9,51 @@ on:
       MANIFEST_BRANCH:
         description: 'OrangeFox Manifest Branch'
         required: true
-        default: '14.1'
+        default: '10.0'
         type: choice
         options:
-        - 12.1
-        - 14.1
+        - '10.0'
+      SYNC_URL:
+        description: 'OrangeFox sync repo (supports 10.0)'
+        required: true
+        default: 'https://github.com/momo54181/sync.git'
       DEVICE_TREE:
-        description: 'OrangeFox Device Tree'
+        description: 'Device Tree repository URL'
         required: true
         default: 'https://github.com/zmxlsss666/g9198'
       DEVICE_TREE_BRANCH:
-        description: 'OrangeFox Device Tree Branch'
+        description: 'Device Tree branch'
         required: true
         default: 'main'
       DEVICE_PATH:
-        description: 'Specify your Device Path'
+        description: 'Device path in source tree'
         required: true
         default: 'device/samsung/philippe'
       DEVICE_NAME:
-        description: 'Specify your Device Codename'
+        description: 'Device codename'
         required: true
         default: 'philippe'
+      MAKEFILE_NAME:
+        description: 'Lunch product name (without -eng)'
+        required: true
+        default: 'omni_philippe'
       BUILD_TARGET:
-        description: 'Specify your Build Target'
+        description: 'Build target'
         required: true
         default: 'recovery'
         type: choice
         options:
-        - boot
         - recovery
-        - vendorboot
-      MAGISK_VERSION:
-        description: 'Specify your Magisk Version'
-        required: true
-        default: 'Magisk'
-        type: choice
-        options:
-        - Magisk
-        - MagiskAlpha
-        - MagiskDelta
-      ADD_WLAN_SUPPORT:
-        description: 'Add WLAN support (EXPERIMENTAL!!)'
-        type: boolean
-        required: true
-        default: false
       USE_CCACHE:
-        description: Use ccache for compilation
-        type: boolean
+        description: 'Use ccache'
         required: true
+        type: boolean
         default: true
-      RECOVERY_REPO:
-        description: 'OrangeFox Recovery repo (your fork or ymdzq)'
-        required: false
-        default: 'https://github.com/ymdzq/OrangeFox_Recovery'
 
 jobs:
   build:
     name: Build OrangeFox by ${{ github.actor }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     permissions:
@@ -81,12 +65,19 @@ jobs:
     - name: Build Environment
       run: |
         sudo apt-get update
-        sudo apt-get install -y aria2 zram-tools || true
+        sudo apt-get install -y git aria2 zram-tools || true
         git clone https://gitlab.com/OrangeFox/misc/scripts.git -b master
         cd scripts
         sudo bash setup/android_build_env.sh
+        sed -i 's/cd -/cd ../g' setup/install_android_sdk.sh
+        sudo bash setup/install_android_sdk.sh
         cd .. && rm -rf scripts
-        # Redendent apt cleanup
+        # Android 10 (Lineage 17.1 based) build scripts use Python 3.
+        if ! command -v python >/dev/null 2>&1; then
+          sudo ln -sf "$(command -v python3)" /usr/bin/python
+        fi
+        python --version || true
+        # Redundant apt cleanup
         sudo apt autoclean >/dev/null || true
         sudo apt autoremove -qy 2>/dev/null || true
         sudo rm -rf /var/cache/apt/archives/ 2>/dev/null || true
@@ -97,7 +88,7 @@ jobs:
         root-reserve-mb: '3072'
 
     - name: Checkout
-      uses: actions/checkout@main
+      uses: actions/checkout@v4
 
     - name: Setup ccache
       uses: hendrikmuhs/ccache-action@v1.2
@@ -125,67 +116,40 @@ jobs:
         fi
         free -h
         swapon --show || true
+        df -h /
 
-    - name: Set-up Manifest
-      if: inputs.MANIFEST_BRANCH == '12.1' || inputs.MANIFEST_BRANCH == '14.1'
+    - name: Sync OrangeFox 10.0 sources and minimal manifest
       run: |
+        set -e
         mkdir -p ${GITHUB_WORKSPACE}/OrangeFox
         cd ${GITHUB_WORKSPACE}/OrangeFox
+        rm -rf sync fox_${{ inputs.MANIFEST_BRANCH }}
+        git clone ${{ inputs.SYNC_URL }} sync
+        cd sync
+        chmod +x orangefox_sync.sh
         git config --global user.name "${{ github.actor }}"
         git config --global user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
-        git clone https://gitlab.com/OrangeFox/sync.git -b master
-        cd sync
-        ./orangefox_sync.sh --branch ${{ inputs.MANIFEST_BRANCH }} --path ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
-
-    - name: Clone Android13+ Dependencies For 12.1 Branch
-      if: inputs.MANIFEST_BRANCH == '12.1'
-      run: |
-        cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
-        sed -i 's/<project name="android_hardware_qcom_bootctrl" path="hardware\/qcom-caf\/bootctrl" remote="LineageOS" revision="lineage-19.1-caf" \/>/<project name="android_hardware_qcom_bootctrl" path="hardware\/qcom-caf\/bootctrl" remote="LineageOS" revision="lineage-21.0-caf" \/>/g' ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/.repo/manifests/twrp-default.xml
-        sed -i '/<!-- Include phh'\''s treble repo for lptools support -->/i \    <!-- Include libmicrohttpd for TWRP -->\n    <project name="adontoo/android_external_libmicrohttpd" path="external/libmicrohttpd" remote="github" revision="ofox-14.1" />\n' ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/.repo/manifests/twrp-default.xml
-        sed -i '/<project path="bootable\/recovery" name="android_bootable_recovery" remote="TeamWin" revision="android-12.1"\/>/d' ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/.repo/manifests/twrp-default.xml
-        mv ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/bootable/recovery ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/bootable/recovery-ofrp
-        repo sync -j4 --force-sync || {
-          echo "repo sync failed, cleaning broken projects and retrying"
-          rm -rf external/zstd system/update_engine system/vold
-          repo sync -j4 --force-sync
-        }
-        mv ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/bootable/recovery-ofrp ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/bootable/recovery
-        cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/bionic/
-        wget "https://github.com/adontoo/OrangeFox-android_platform_bionic/commit/85b1a7100083006927376f30bb8a67885c6dd71f.patch" -O bionic.patch
-        git am bionic.patch
-        cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/external/libmicrohttpd
-        sed -i 's/^static enum MHD_Result send_response/static enum MHD_Result __attribute__((unused)) send_response/' server.c
-
-    - name: Patching the Source Code For 12.1 Branch
-      if: inputs.MANIFEST_BRANCH == '12.1'
-      run: |
-        cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/bootable/recovery
-        git remote add ymdzq ${{ inputs.RECOVERY_REPO }} || true
-        git fetch ymdzq fox_12.1
-        git merge --no-ff -X theirs ymdzq/fox_12.1 -m "Apply custom patches" || {
-          echo "custom patch merge failed, abort and continue with upstream OrangeFox recovery"
-          git merge --abort || true
-        }
-        if [ "${{ inputs.ADD_WLAN_SUPPORT }}" = "true" ]; then
-        wget "https://github.com/ymdzq/OrangeFox_Recovery/commit/f8712872b9ec663b658a1e8eba4840877fe45ea6.patch" -O wlan.patch
-        git am wlan.patch
-        wget "https://github.com/ymdzq/OrangeFox_Recovery/commit/55743730c43681a777c4eacddd9d64a84dce3a54.patch" -O wlan2.patch
-        git am wlan2.patch
-        fi
-
-    - name: Add WLAN support For 14.1 Branch
-      if: inputs.MANIFEST_BRANCH == '14.1' && inputs.ADD_WLAN_SUPPORT
-      run: |
-        cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
-        git clone https://github.com/adontoo/android_external_libmicrohttpd -b ofox-14.1 external/libmicrohttpd
-        rm -rf bionic
-        git clone https://github.com/adontoo/OrangeFox-android_platform_bionic bionic
-        cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/bootable/recovery
-        wget "https://github.com/adontoo/device_xiaomi_sm8750_OFRP/raw/refs/heads/fox_14.1/patches/ofox_bootable_recovery.patch" -O wlan.patch
-        git apply wlan.patch
-        wget "https://github.com/ymdzq/OrangeFox_Recovery/commit/55743730c43681a777c4eacddd9d64a84dce3a54.patch" -O wlan2.patch
-        git apply wlan2.patch
+        # Limit repo parallelism to avoid OOM and make sync resilient to broken checkouts.
+        sed -i 's/^  repo sync;$/  repo sync -j4 --force-sync;/' orangefox_sync.sh
+        grep -n "repo sync" orangefox_sync.sh | head -n 5 || true
+        set +e
+        SYNC_RC=1
+        for attempt in 1 2; do
+          echo "=== orangeFox_sync attempt $attempt ==="
+          ./orangefox_sync.sh --branch ${{ inputs.MANIFEST_BRANCH }} --path ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
+          SYNC_RC=$?
+          if [ $SYNC_RC -eq 0 ]; then break; fi
+          echo "sync failed (rc=$SYNC_RC), cleaning and retrying"
+          rm -rf ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
+        done
+        set -e
+        test $SYNC_RC -eq 0
+        ROOT=${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
+        test -d "$ROOT/build"
+        test -d "$ROOT/bootable/recovery"
+        test -d "$ROOT/vendor/recovery"
+        git -C "$ROOT/bootable/recovery" log -1 --oneline || true
+        git -C "$ROOT/vendor/recovery" log -1 --oneline || true
 
     - name: Clone Device Tree
       run: |
@@ -193,147 +157,69 @@ jobs:
         git clone ${{ inputs.DEVICE_TREE }} -b ${{ inputs.DEVICE_TREE_BRANCH }} ./${{ inputs.DEVICE_PATH }}
         cd ${{ inputs.DEVICE_PATH }}
         echo "COMMIT_ID=$(git rev-parse HEAD)" >> $GITHUB_ENV
-
-    - name: Update OrangeFox Built-in Magisk
-      run: |
-        git clone https://github.com/ymdzq/twrp_prebuilt ~/twrp_prebuilt
-        cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/${{ inputs.DEVICE_PATH }}
-        if ! grep -q 'FOX_USE_SPECIFIC_MAGISK_ZIP' vendorsetup.sh; then (echo 'export FOX_USE_SPECIFIC_MAGISK_ZIP=~/twrp_prebuilt/Magisk/${{ inputs.MAGISK_VERSION }}.apk'>>vendorsetup.sh && echo "Added FOX_USE_SPECIFIC_MAGISK_ZIP in vendorsetup.sh"); else sed -i 's/.*export FOX_USE_SPECIFIC_MAGISK_ZIP.*/export FOX_USE_SPECIFIC_MAGISK_ZIP=\~\/twrp_prebuilt\/Magisk\/${{ inputs.MAGISK_VERSION }}.apk/' vendorsetup.sh; fi
-        cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/vendor/recovery
-        curl -L --retry 3 "https://github.com/ymdzq/scripts/blob/main/Magisk_ver.patch?raw=true" -o Magisk_ver.patch
-        if [ "${{ inputs.MANIFEST_BRANCH }}" = "14.1" ]; then
-          sed -i 's/OrangeFox_A12.sh/OrangeFox_A14.sh/g' Magisk_ver.patch
-        fi
-        git am Magisk_ver.patch || {
-          echo "Magisk_ver.patch failed (target file type/context changed), skip it"
-          git am --abort || true
-          patch -p1 < Magisk_ver.patch || true
-        }
-
-    - name: Update OrangeFox Built-in magiskboot
-      run: |
-        curl -L --retry 3 $(echo $(curl -s "https://api.github.com/repos/topjohnwu/Magisk/releases?per_page=1&include_prereleases=true") | jq -r '.[0].assets[] | select(.name | test("Magisk-.*\\.apk")) | .browser_download_url') -o Magisk.apk
-        unzip -q Magisk.apk "lib/*/libmagiskboot.so" -d ~/magiskboot
-        cp -f ~/magiskboot/lib/armeabi-v7a/libmagiskboot.so "${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/vendor/recovery/prebuilt/arm/magiskboot_updated"
-        cp -f ~/magiskboot/lib/arm64-v8a/libmagiskboot.so "${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/vendor/recovery/prebuilt/arm64/magiskboot_updated"
-        cp -f ~/magiskboot/lib/x86_64/libmagiskboot.so "${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/vendor/recovery/tools/magiskboot"
+        ls -la
 
     - name: Building OrangeFox
       run: |
         cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
-        set +e
         export FOX_BUILD_DEVICE=${{ inputs.DEVICE_NAME }}
-        if [[ ${{ inputs.USE_CCACHE }} == true ]]; then
-        export USE_CCACHE=1
-        export CCACHE_EXEC=/usr/bin/ccache
-        sed -i 's/return sandboxConfig\.working/return false/g' build/soong/ui/build/sandbox_linux.go
-        fi
-        source build/envsetup.sh
+        export FOX_USE_TWRP_RECOVERY_IMAGE_BUILDER=1
         export ALLOW_MISSING_DEPENDENCIES=true
-        set -e
-        # Workaround: boot root staging has a /vendor symlink, while recovery root
-        # already has a non-empty /vendor directory; rsync fails replacing it.
-        # Keep the recovery /vendor directory and skip copying the symlink.
-        sed -i 's#rsync -a --exclude=sdcard #rsync -a --exclude=sdcard --exclude=/root/vendor #' build/make/core/Makefile
-        grep -q -- '--exclude=/root/vendor' build/make/core/Makefile
-        if [[ ${{ inputs.MANIFEST_BRANCH }} == '14.1' ]]; then
-        lunch twrp_${{ inputs.DEVICE_NAME }}-ap2a-eng && make clean && mka -j3 adbd ${{ inputs.BUILD_TARGET }}image
-        else
-        lunch twrp_${{ inputs.DEVICE_NAME }}-eng && make clean && mka -j3 adbd ${{ inputs.BUILD_TARGET }}image
+        export LC_ALL=C
+        if [[ ${{ inputs.USE_CCACHE }} == true ]]; then
+          export USE_CCACHE=1
+          export CCACHE_EXEC=/usr/bin/ccache
         fi
+        set +e
+        source build/envsetup.sh
+        set -e
+        lunch ${{ inputs.MAKEFILE_NAME }}-eng
+        make clean
+        mka -j3 adbd ${{ inputs.BUILD_TARGET }}image
 
     - name: Collect recovery image
+      if: always()
       run: |
         cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
-        export FOX_BUILD_DEVICE=${{ inputs.DEVICE_NAME }}
         set +e
         source build/envsetup.sh
         set -e
         export ALLOW_MISSING_DEPENDENCIES=true
-        if [ "${{ inputs.MANIFEST_BRANCH }}" = "14.1" ]; then
-          lunch twrp_${{ inputs.DEVICE_NAME }}-ap2a-eng
-        else
-          lunch twrp_${{ inputs.DEVICE_NAME }}-eng
-        fi
+        export FOX_BUILD_DEVICE=${{ inputs.DEVICE_NAME }}
+        lunch ${{ inputs.MAKEFILE_NAME }}-eng
         OUT=$PWD/out/target/product/${{ inputs.DEVICE_NAME }}
         echo "OUT=$OUT"
         echo "INSTALLED_RECOVERYIMAGE_TARGET=$(get_build_var INSTALLED_RECOVERYIMAGE_TARGET || true)"
-        echo "BOARD_USES_RECOVERY_AS_BOOT=$(get_build_var BOARD_USES_RECOVERY_AS_BOOT || true)"
-        echo "TARGET_NO_RECOVERY=$(get_build_var TARGET_NO_RECOVERY || true)"
-        ls -ld "$OUT/recovery" "$OUT/recovery/root" 2>/dev/null || true
-        find "$OUT" -maxdepth 3 -name '*.img' -ls || true
-        if [ ! -f "$OUT/recovery.img" ]; then
-          echo "recovery.img missing; trying mka recoveryimage again"
-          mka -j3 recoveryimage || true
-          find "$OUT" -maxdepth 3 -name '*.img' -ls || true
+        echo "BOARD_RECOVERYIMAGE_PARTITION_SIZE=$(get_build_var BOARD_RECOVERYIMAGE_PARTITION_SIZE || true)"
+        ls -lh "$OUT" 2>/dev/null | tail -n 30 || true
+        if [ -f "$OUT/ramdisk-recovery.img" ]; then
+          ls -lh "$OUT/ramdisk-recovery.img"
         fi
-        if [ ! -f "$OUT/recovery.img" ]; then
-          echo "still missing; manually repack from recovery/root"
-          ROOT="$OUT/recovery/root"
-          if [ ! -d "$ROOT" ]; then
-            ROOT=$(find "$OUT/recovery" -maxdepth 3 -type d -name root 2>/dev/null | head -n1 || true)
+        if [ -d "$OUT/recovery/root" ]; then
+          echo "=== top files in recovery/root ==="
+          du -ah "$OUT/recovery/root" 2>/dev/null | sort -hr | head -n 30 || true
+        fi
+        find "$OUT" -maxdepth 1 -type f \( -name '*.img' -o -name '*.zip' -o -name '*.tar' -o -name '*.md5' \) -printf '%s %p\n' 2>/dev/null | sort -n || true
+        if [ -f "$OUT/recovery.img" ]; then
+          ls -lh "$OUT/recovery.img"
+          if ! tail -c 64 "$OUT/recovery.img" | grep -q 'SEANDROIDENFORCE'; then
+            printf 'SEANDROIDENFORCE' >> "$OUT/recovery.img"
           fi
-          echo "using rootfs: $ROOT"
-          test -d "$ROOT"
-          # /init is usually an absolute symlink (-> /system/bin/init); test -e would
-          # follow it on the host and fail, so accept symlinks too.
-          if [ ! -e "$ROOT/init" ] && [ ! -L "$ROOT/init" ]; then
-            echo "WARNING: no /init entry in $ROOT"
-          fi
-          ls -la "$ROOT" | head -n 30 || true
-          MKBOOTFS=$(find out/host -type f -name mkbootfs 2>/dev/null | head -n1 || true)
-          MKBOOTIMG=$(find out/host -type f -name mkbootimg 2>/dev/null | head -n1 || true)
-          echo "MKBOOTFS=$MKBOOTFS MKBOOTIMG=$MKBOOTIMG"
-          if [ -n "$MKBOOTFS" ]; then
-            "$MKBOOTFS" "$ROOT" | gzip -c > "$OUT/recovery-ramdisk.img"
-          else
-            (cd "$ROOT" && sudo find . | sudo cpio -o -H newc -R 0:0 2>/dev/null | gzip -c > "$OUT/recovery-ramdisk.img")
-          fi
-          ls -lh "$OUT/recovery-ramdisk.img"
-          CMDLINE="console=null androidboot.hardware=qcom user_debug=31 msm_rtb.filter=0x37 ehci-hcd.park=3 lpm_levels.sleep_disabled=1 boot_cpus=0-5 androidboot.bootdevice=f9824900.sdhci androidboot.selinux=permissive"
-          KERNEL="$PWD/device/samsung/philippe/prebuilt/Image"
-          DT="$PWD/device/samsung/philippe/prebuilt/dt.img"
-          if [ -n "$MKBOOTIMG" ]; then
-            "$MKBOOTIMG" \
-              --kernel "$KERNEL" \
-              --ramdisk "$OUT/recovery-ramdisk.img" \
-              --cmdline "$CMDLINE" \
-              --base 0x00000000 --kernel_offset 0x00008000 --ramdisk_offset 0x02200000 --tags_offset 0x02000000 --pagesize 4096 --board SYSMAGIC000 --header_version 0 \
-              --dt "$DT" \
-              -o "$OUT/recovery.img"
-          else
-            MKBOOTIMG_PY=$(find . -path '*mkbootimg*' -name 'mkbootimg.py' 2>/dev/null | head -n1 || true)
-            echo "MKBOOTIMG_PY=$MKBOOTIMG_PY"
-            test -n "$MKBOOTIMG_PY"
-            python3 "$MKBOOTIMG_PY" \
-              --kernel "$KERNEL" \
-              --ramdisk "$OUT/recovery-ramdisk.img" \
-              --cmdline "$CMDLINE" \
-              --base 0x00000000 --kernel_offset 0x00008000 --ramdisk_offset 0x02200000 --tags_offset 0x02000000 --pagesize 4096 --board SYSMAGIC000 --header_version 0 \
-              --dt "$DT" \
-              -o "$OUT/recovery.img"
+          cp -f "$OUT/recovery.img" "$OUT/OrangeFox-${{ inputs.DEVICE_NAME }}.img"
+          (cd "$OUT" && rm -f "OrangeFox-${{ inputs.DEVICE_NAME }}.tar" && tar -H ustar -cf "OrangeFox-${{ inputs.DEVICE_NAME }}.tar" recovery.img)
+          ZIP=$(ls "$OUT"/OrangeFox*.zip 2>/dev/null | head -n1 || true)
+          if [ -n "$ZIP" ] && ! unzip -l "$ZIP" | grep -q ' recovery.img$'; then
+            (cd "$OUT" && zip -q -j "$ZIP" recovery.img) || true
+            echo "Injected recovery.img into $ZIP"
           fi
         fi
+        ls -lh "$OUT"/OrangeFox* 2>/dev/null || true
         test -f "$OUT/recovery.img"
-        ls -lh "$OUT/recovery.img"
-        # Samsung bootloader marker (stock recovery.img ends with it)
-        if ! tail -c 64 "$OUT/recovery.img" | grep -q 'SEANDROIDENFORCE'; then
-          printf 'SEANDROIDENFORCE' >> "$OUT/recovery.img"
-        fi
-        cp -f "$OUT/recovery.img" "$OUT/OrangeFox-${{ inputs.DEVICE_NAME }}.img"
-        (cd "$OUT" && rm -f "OrangeFox-${{ inputs.DEVICE_NAME }}.tar" && tar -H ustar -cf "OrangeFox-${{ inputs.DEVICE_NAME }}.tar" recovery.img)
-        ZIP=$(ls "$OUT"/OrangeFox*.zip 2>/dev/null | head -n1 || true)
-        if [ -n "$ZIP" ] && ! unzip -l "$ZIP" | grep -q ' recovery.img$'; then
-          (cd "$OUT" && zip -q -j "$ZIP" recovery.img) || true
-          echo "Injected recovery.img into $ZIP"
-        fi
-        ls -lh "$OUT" | tail -n 20
 
     - name: Set Release Properties
+      if: success()
       run: |
         echo "BUILD_DATE=$(TZ=Asia/Shanghai date +%Y%m%d)" >> $GITHUB_ENV
-        cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}
-
         DEVICE_TREE_URL="${{ inputs.DEVICE_TREE }}"
         if [[ "${DEVICE_TREE_URL}" == *.git ]]; then
           DEVICE_TREE_URL="${DEVICE_TREE_URL%.git}"
@@ -341,17 +227,21 @@ jobs:
         echo "DEVICE_TREE_URL=${DEVICE_TREE_URL}" >> $GITHUB_ENV
 
     - name: Upload to Release
-      uses: softprops/action-gh-release@master
+      if: success()
+      uses: softprops/action-gh-release@v2
       with:
         files: |
-          OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/OrangeFox*.img
           OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/recovery.img
+          OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/OrangeFox*.img
           OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/OrangeFox*.tar
           OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/OrangeFox*.zip
-        name: OrangeFox Recovery for ${{ inputs.DEVICE_NAME }} // ${{ env.BUILD_DATE }}
+          OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}/*.md5
+        name: OrangeFox-R11.1-philippe // ${{ env.BUILD_DATE }}
         tag_name: ${{ github.run_id }}
         body: |
-          ## OrangeFox Recovery Build - Unofficial
-          Build: fox_${{ inputs.MANIFEST_BRANCH }}
-          Device: [Device Tree/Branch](${{ env.DEVICE_TREE_URL }}/tree/${{ inputs.DEVICE_TREE_BRANCH }})
-          Commit: Most recent [commit](${{ env.DEVICE_TREE_URL }}/commit/${{ env.COMMIT_ID }}) during building.
+          ## OrangeFox R11.1 (fox_10.0 / Android 10) - Unofficial
+          Device: ${{ inputs.DEVICE_NAME }} (SM-G9198 / philippe)
+          Manifest branch: ${{ inputs.MANIFEST_BRANCH }}
+          Device tree: ${{ env.DEVICE_TREE_URL }}/commit/${{ env.COMMIT_ID }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
